@@ -1,0 +1,18 @@
+{
+  "name": "obsera",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"npm run start:dev -w api\" \"npm run dev -w web -- --host 0.0.0.0\"",
+    "dev:api": "npm run start:dev -w api",
+    "dev:web": "npm run dev -w web -- --host 0.0.0.0",
+    "build": "npm run build -w api && npm run build -w web",
+    "test": "npm run test -w api",
+    "db:up": "docker compose up -d mysql"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
