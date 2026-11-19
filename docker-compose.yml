@@ -3,13 +3,65 @@ services:
     image: mysql:8.0
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root_dev_only
-      MYSQL_DATABASE: obsera
-      MYSQL_USER: obsera
-      MYSQL_PASSWORD: obsera_dev_only
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_only}
+      MYSQL_DATABASE: ${DB_NAME:-obsera}
+      MYSQL_USER: ${DB_USER:-obsera}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-obsera_dev_only}
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:${OBSERA_MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER $$MYSQL_DATABASE -Nse 'SELECT 1'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  migrate:
+    image: obsera-api:local
+    build:
+      context: .
+      dockerfile: infra/Dockerfile
+      target: api
+    profiles: [app]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment: &api_environment
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-obsera}
+      DB_USER: ${DB_USER:-obsera}
+      DB_PASSWORD: ${DB_PASSWORD:-obsera_dev_only}
+      JWT_SECRET: ${JWT_SECRET:-}
+      WEBHOOK_KEY: ${WEBHOOK_KEY:-}
+      WEB_ORIGIN: ${OBSERA_WEB_ORIGIN:-http://localhost:8080}
+      NODE_ENV: ${OBSERA_NODE_ENV:-development}
+      TRUST_PROXY: loopback,linklocal,uniquelocal
+      WORKERS_DISABLED: ${WORKERS_DISABLED:-false}
+    command: ["node", "apps/api/dist/database/migrate.js"]
+  api:
+    image: obsera-api:local
+    build:
+      context: .
+      dockerfile: infra/Dockerfile
+      target: api
+    profiles: [app]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment: *api_environment
+  web:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile
+      target: web
+    profiles: [app]
+    restart: unless-stopped
+    environment:
+      OBSERA_SITE_ADDRESS: ${OBSERA_SITE_ADDRESS:-http://:8080}
+    ports:
+      - "${OBSERA_BIND:-127.0.0.1}:${OBSERA_HTTP_PORT:-8080}:${OBSERA_CONTAINER_HTTP_PORT:-8080}"
+    depends_on: [api]
 volumes:
   mysql_data:

@@ -1,19 +1,44 @@
 # Obsera
 
-개인 프로젝트에서 상용 SaaS로 확장할 통합 서비스 관제 프로젝트입니다.
+도메인 하나로 HTTP 가용성과 응답시간, TLS 인증서, DNS 레코드, 등록 만료일을 관제합니다. HTTP 실패 3회 연속이면 장애를 기록하고 성공 2회 연속이면 복구를 기록합니다. Discord Webhook을 연결하면 장애·복구 및 만료 예정 알림을 받을 수 있습니다.
 
-## Codespaces 빠른 시작
+## Codespaces 및 로컬 개발
 
-1. `chore/codespaces-starter` 브랜치에서 Codespace를 생성합니다.
-2. 자동 설치가 끝나면 터미널에서 `npm run dev`를 실행합니다.
-3. Ports 탭에서 5173(Vue)와 3000(NestJS)을 확인합니다.
+Node.js 22와 Docker Compose가 필요합니다.
 
-초기 생성이 실패하면 `bash scripts/bootstrap.sh`를 실행하세요.
+```bash
+cp -n .env.example .env
+docker compose up -d --wait mysql
+npm install
+npm run dev
+```
 
-## 구성
+5173번 포트의 Vue 앱에 접속해 가입하고 도메인을 등록하세요. NestJS는 3000번 포트에서 실행되며 Vite가 API와 Socket.IO 요청을 프록시합니다. 개발용 Swagger UI는 `/api/docs`, API 준비 상태는 `/api/v1/health/ready`입니다. Codespaces 웹 접속 시 `.env`의 `WEB_ORIGIN`을 5173번 HTTPS 포워딩 주소로 바꾸고 `COOKIE_SECURE=true`를 설정하세요.
 
-- `apps/api`: NestJS + TypeORM 의존성 (자동 생성)
-- `apps/web`: Vue 3 + Vite + TypeScript (자동 생성)
-- `docker-compose.yml`: MySQL 8 개발 DB
+도메인 URL에 경로, 쿼리 또는 프래그먼트가 있으면 루트 경로만 등록됩니다. 스킴을 생략하면 HTTPS를 사용합니다. `www`와 루트 도메인은 별개입니다. FREE 요금제는 조직당 도메인 3개, Discord 채널 1개 및 HTTP 5분 검사 주기를 제공합니다.
 
-**현재는 개발환경 뼈대만 준비된 상태입니다.** 인증, Entity, 관제 기능은 다음 단계에서 구현합니다. Codespaces 포트는 Private으로 유지하고 개발용 DB 비밀번호를 운영 환경에 사용하지 마세요.
+Discord 채널을 저장하기 전에 `openssl rand -base64 32`로 생성한 값으로 `WEBHOOK_KEY`를 설정하세요. 이 키는 Webhook URL의 암호화와 복호화에 사용되므로 동일한 DB를 사용하는 인스턴스는 같은 키를 사용해야 합니다.
+
+## Docker로 전체 실행
+
+```bash
+docker compose --profile app up -d --build
+```
+
+기본 브라우저 주소는 `http://localhost:8080`입니다. Compose가 DB 준비 상태를 기다린 다음 마이그레이션을 실행합니다. MySQL 데이터는 `mysql_data` 볼륨에 저장됩니다. 운영 설정은 [배포 문서](docs/DEPLOYMENT.md)를 참고하세요.
+
+## 검증 명령
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run db:migrate
+npm run test:integration
+npx playwright install --with-deps chromium
+npm run test:browser
+npm run build
+npm audit --omit=dev --audit-level=high
+```
+
+통합 테스트에는 마이그레이션을 적용한 전용 MySQL 테스트 DB를 사용하세요. 검사 엔진과 Discord 발송은 테스트에서 모의 처리합니다. [구현 상태와 후속 작업](docs/IMPLEMENTATION_PROGRESS.md)을 참고하세요.

@@ -1,0 +1,12 @@
+{$OBSERA_SITE_ADDRESS:http://:8080} {
+  encode zstd gzip
+  @backend path /api/* /socket.io/*
+  handle @backend {
+    reverse_proxy api:3000
+  }
+  handle {
+    root * /srv
+    try_files {path} /index.html
+    file_server
+  }
+}

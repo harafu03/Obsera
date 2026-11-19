@@ -1,0 +1,36 @@
+# Obsera 구현 진행 상황
+
+작업 브랜치는 `feat/obsera-mvp`다. 작업 시작 시 추적되지 않은 NestJS/Vue 스타터와 잠금 파일을 보존했다. 기존 개발 MySQL 8.0.46 볼륨을 확인했고, 별도 Compose 프로젝트와 테스트 스키마에서 Docker 실행을 검증했다.
+
+| Phase | 구현 범위 | 주요 위치 |
+|---|---|---|
+| 1 | npm workspaces, 환경 검증, MySQL 연결, 마이그레이션, 공통 오류·DTO, Swagger 및 Health | `apps/api/src/config`, `database`, `main.ts` |
+| 2 | 가입 트랜잭션, 개인 조직과 기본 프로젝트, FREE 정책, JWT, Refresh Rotation과 재사용 감지, 역할 접근 제어, 비밀번호 변경 | `apps/api/src/auth`, `organizations` |
+| 3 | URL 정규화, 테넌트별 중복 방지, 동시 등록 잠금, 기본 모니터 4종 예약, 목록·상세·설정 | `apps/api/src/domains`, `monitors` |
+| 4 | HTTP, TLS, DNS, RDAP 검사, 공개 주소 검사 및 연결 고정, MySQL 워커 리스, 검사 이력 | `apps/api/src/checks` |
+| 5 | 유형별 상태 머신, 장애 생성·복구 중복 제약, 상태 및 DNS 변경 이력 | `apps/api/src/checks/worker.ts`, `dashboard` |
+| 6 | Discord 채널, AES-GCM 저장, 연결 테스트, Outbox, 429 대기와 재시도, 발송 이력 | `apps/api/src/notifications` |
+| 7 | 로그인, 가입, 대시보드, 도메인 목록·등록·상세, ECharts, 장애 및 알림 이력, 계정 | `apps/web/src` |
+| 8 | Socket.IO 조직 Room과 REST 폴링, 시간별 Rollup 및 보존, GitHub Actions, Compose와 Caddy | `apps/api/src/realtime`, `metrics`, `.github/workflows/ci.yml`, `infra` |
+
+## 검증
+
+- `npm run typecheck`, `npm run lint`, `npm run build` 통과.
+- `npm test` 단위 테스트 24개 통과. URL 정규화, 비공개 주소 차단, HTTP 성공 코드, 만료 기간, 상태 전이를 검사한다.
+- `npm run test:integration` MySQL API 통합 시나리오 2개 통과. 동시 FREE 한도, 모니터 자동 생성, 조직 간 격리, 토큰 재사용 폐기, Socket.IO 인증과 조직 Room 격리, 300초 예약, 장애·복구·통계 및 Discord 모의 발송·429 처리·발송 이력을 검사한다.
+- `npm audit --omit=dev --audit-level=high` 실행 결과 운영 의존성 취약점 0건. 전체 개발 도구 감사에는 별도 취약점이 남아 있다.
+- Node 22 Docker에서 API, Caddy, 새 MySQL 볼륨의 마이그레이션, WebSocket 연결 및 API 재시작 뒤 도메인 유지 확인.
+- 직접 검사 및 별도 DB 관제에서 `example.com`의 자동 HTTP 200, TLS 인증서, DNS 결과 및 RDAP 만료일의 저장을 확인했다. HTTP 표본으로 API 가동률을 확인했다.
+- Chromium Playwright E2E 1개 통과. 가입, 재로그인, 도메인 등록과 상세, 장애 이력, Discord 채널 및 테스트 예약, 새로고침 후 세션 유지를 확인했다.
+
+## 확인한 오류
+
+- 초기 MySQL 마이그레이션에서 외래 키와 저장 생성 열의 조합이 거부됐다. 활성 장애 인덱스를 가상 열을 사용하는 복합 고유 인덱스로 변경했고, 실패 중 생성된 테이블을 유지한 채 마이그레이션을 완료했다.
+- 도메인 목록 SQL의 예약어 별칭을 교체했다. 반복 테스트가 가입 제한에 걸려 통합 테스트 요청의 클라이언트 주소를 실행별로 격리했다.
+- npm이 Nest의 HTTP 및 Socket.IO 어댑터를 API workspace 아래에 설치한 경우 런타임 자동 탐색이 실패했다. API 실행 스크립트와 컨테이너에 workspace 모듈 경로를 설정했다.
+
+## 남은 검증과 다음 작업
+
+- 사용자의 실제 Discord Webhook 연결과 장애·복구 알림 수신은 배포 환경에서 확인한다. 통합 테스트에서는 모의 Discord 응답으로 발송 경로를 검증했다.
+- 운영 GitHub Actions 실행과 배포는 원격 변경 시 별도로 확인한다.
+- 여러 API 인스턴스 간 실시간 브로드캐스트, 도메인 소유권 검증 및 PRO 과금은 이후 범위다. 외부 Discord에서 요청 수락 여부가 불확실할 때는 재시도로 중복 메시지가 발생할 수 있다. [구현 구조](ARCHITECTURE.md)

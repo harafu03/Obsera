@@ -9,10 +9,24 @@
     "dev:api": "npm run start:dev -w api",
     "dev:web": "npm run dev -w web -- --host 0.0.0.0",
     "build": "npm run build -w api && npm run build -w web",
-    "test": "npm run test -w api",
-    "db:up": "docker compose up -d mysql"
+    "test": "npm run test -w api -- --runInBand",
+    "db:up": "docker compose up -d mysql",
+    "db:migrate": "npm run db:migrate -w api",
+    "predev": "npm run db:migrate",
+    "typecheck": "tsc --noEmit -p apps/api/tsconfig.build.json && vue-tsc -b apps/web/tsconfig.json",
+    "lint": "npm run lint -w api",
+    "test:integration": "npm run test:e2e -w api -- --runInBand",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@playwright/test": "^1.65.1",
+    "concurrently": "^9.1.2",
+    "picomatch": "^4.0.7"
+  },
+  "engines": {
+    "node": "^22.13.0 || ^24.11.0"
+  },
+  "overrides": {
+    "picomatch@4": "^4.0.7"
   }
 }
