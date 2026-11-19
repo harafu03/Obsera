@@ -2,6 +2,40 @@
 
 도메인 하나로 HTTP 가용성과 응답시간, TLS 인증서, DNS 레코드, 등록 만료일을 관제합니다. HTTP 실패 3회 연속이면 장애를 기록하고 성공 2회 연속이면 복구를 기록합니다. Discord Webhook을 연결하면 장애·복구 및 만료 예정 알림을 받을 수 있습니다.
 
+## 화면 미리보기
+
+> 아래 화면은 2026년 11월 개발 중인 Obsera MVP의 실제 실행 화면입니다. 수치와 기능은 개발 진행에 따라 달라질 수 있습니다.
+
+### 대시보드
+
+![Obsera 대시보드](docs/screenshots/dashboard.png)
+
+등록 도메인 수, 정상·장애 현황, 평균 HTTP 응답시간, 최근 24시간 장애 수를 한눈에 확인할 수 있습니다. 도메인별 상태 목록, 응답시간 추이, 가동률 타임라인, SSL 만료 예정 및 최근 상태 변경도 제공합니다.
+
+### 도메인 관리
+
+![Obsera 도메인 관리](docs/screenshots/domains.png)
+
+도메인을 등록해 HTTP 가용성, 응답시간, SSL, DNS 및 도메인 만료 정보를 관제합니다. FREE 요금제의 도메인 등록 한도는 조직당 3개입니다.
+
+### 장애 이력
+
+![Obsera 장애 이력](docs/screenshots/incidents.png)
+
+검사 결과를 기반으로 생성된 장애 기록을 확인하는 화면입니다. 스크린샷은 장애가 발생하지 않아 빈 목록이 표시된 상태입니다.
+
+### Discord 알림 설정
+
+![Obsera 알림 설정](docs/screenshots/notifications.png)
+
+Discord Webhook 채널을 등록하고 장애·복구 알림을 관리하는 화면입니다. 실제 알림 전달 여부는 별도 테스트가 필요합니다.
+
+### 계정 설정
+
+![Obsera 계정 설정](docs/screenshots/account.png)
+
+로그인 계정, 현재 요금제, 도메인 사용량을 확인하고 비밀번호를 변경할 수 있습니다.
+
 ## Codespaces 및 로컬 개발
 
 Node.js 22와 Docker Compose가 필요합니다.
