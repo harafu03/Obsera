@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api, message } from '../api/client'
+import MetricInfo from './MetricInfo.vue'
 import { observeWorkspace } from '../api/realtime'
 
 const ResponseChart = defineAsyncComponent(() => import('./ResponseChart.vue'))
@@ -135,11 +136,11 @@ onUnmounted(() => {
 })
 
 const cards = computed(() => [
-  { label: '등록 도메인', icon: '◎', value: summary.value?.domains },
-  { label: '정상', icon: '✓', value: summary.value?.up, tone: 'UP' },
-  { label: '장애', icon: '!', value: summary.value?.down, tone: 'DOWN' },
-  { label: '평균 HTTP 응답', icon: '◴', value: formatNumber(summary.value?.averageResponseMs, ' ms') },
-  { label: '최근 24시간 장애', icon: '◷', value: summary.value?.incidents },
+  { label: '등록 도메인', icon: '◎', value: summary.value?.domains, explanation: '이 조직에 등록된 전체 도메인 수예요. 검사 대기 중이거나 관제를 멈춘 도메인도 포함해요.' },
+  { label: '정상', icon: '✓', value: summary.value?.up, tone: 'UP', explanation: '현재 HTTP 관제가 정상으로 판단한 도메인 수예요. 인증서나 DNS의 진단 결과는 도메인 상태 표에서 따로 볼 수 있어요.' },
+  { label: '장애', icon: '!', value: summary.value?.down, tone: 'DOWN', explanation: 'HTTP 검사 실패가 연속으로 발생해 현재 장애 상태인 도메인 수예요. 과거에 복구된 장애는 최근 장애 내역에서 볼 수 있어요.' },
+  { label: '평균 HTTP 응답', icon: '◴', value: formatNumber(summary.value?.averageResponseMs, ' ms'), explanation: '최근 24시간에 성공한 HTTP 검사들의 평균 응답시간이에요. 값이 작을수록 더 빨리 응답한 거예요.' },
+  { label: '최근 24시간 장애', icon: '◷', value: summary.value?.incidents, explanation: '최근 24시간 동안 새로 발생한 HTTP 장애 횟수예요. 이미 복구된 장애도 포함해요.' },
 ])
 </script>
 
@@ -162,7 +163,8 @@ const cards = computed(() => [
   </div>
   <template v-else-if="summary">
     <section class="cards dashboard-kpis" aria-label="관제 요약">
-      <div v-for="card in cards" :key="card.label" class="panel stat">
+      <div v-for="card in cards" :key="card.label" class="panel stat stat-with-info">
+        <MetricInfo :label="card.label" :explanation="card.explanation" />
         <span class="dashboard-kpi-icon" :data-status="card.tone" aria-hidden="true">{{ card.icon }}</span>
         <span>{{ card.label }}</span><strong>{{ card.value ?? '—' }}</strong>
       </div>

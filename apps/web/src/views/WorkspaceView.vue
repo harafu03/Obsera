@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { api, message } from '../api/client'
 import { useSession } from '../stores/session'
+import MetricInfo from '../components/MetricInfo.vue'
 import { observeWorkspace } from '../api/realtime'
 
 const DashboardView = defineAsyncComponent(() => import('../components/DashboardView.vue'))
@@ -187,7 +188,7 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
           <h2>도메인 등록</h2>
           <p class="muted">등록 도메인 {{ usage.domains ?? '—' }} / {{ usage.limits?.domains ?? '—' }}</p>
           <form class="inline" @submit.prevent="addDomain">
-            <input v-model="input" aria-label="도메인" placeholder="example.com" required maxlength="2048" />
+            <input v-model="input" class="domain-input" aria-label="도메인" placeholder="example.com" required maxlength="2048" />
             <button class="primary" :disabled="busy">관제 시작</button>
           </form>
         </section>
@@ -210,8 +211,14 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
         </nav>
         <template v-if="tab === 'Overview'">
           <div class="cards">
-            <div class="panel stat"><span>HTTP 가동률</span><strong>{{ formatNumber(summary.uptime, '%', 2) }}</strong></div>
-            <div class="panel stat"><span>평균 응답</span><strong>{{ formatNumber(summary.averageMs, ' ms') }}</strong></div>
+            <div class="panel stat stat-with-info"><span>HTTP 가동률</span>
+              <MetricInfo label="HTTP 가동률" explanation="보관 기간에 성공 또는 실패로 판정한 HTTP 검사 중 성공한 비율이에요. 결과를 확인할 수 없었거나 관제를 쉬는 동안은 계산에서 제외해요." />
+              <strong>{{ formatNumber(summary.uptime, '%', 2) }}</strong>
+            </div>
+            <div class="panel stat stat-with-info"><span>평균 응답</span>
+              <MetricInfo label="평균 응답" explanation="보관 기간에 성공한 HTTP 검사가 응답을 받기까지 걸린 평균 시간이에요. ms는 1초의 1,000분의 1이고, 값이 작을수록 빨라요." />
+              <strong>{{ formatNumber(summary.averageMs, ' ms') }}</strong>
+            </div>
             <div class="panel stat" v-for="check in checks" :key="check.type"><span>{{ check.type }}</span><strong class="status" :data-status="check.status">{{ check.status }}</strong></div>
           </div>
           <section class="panel"><h2>HTTP 응답시간</h2><ResponseChart v-if="series.length" :points="series" /><p v-else class="muted">첫 검사 결과를 기다리는 중입니다.</p></section>
