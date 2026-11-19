@@ -2,6 +2,7 @@ import { Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { LoginLimits1795071600001 } from './login-limits';
+import { DashboardIndex1795071600003 } from './dashboard-index';
 import { UserContact1795071600002 } from './user-contact';
 import { Initial1795071600000 } from './initial';
 
@@ -21,6 +22,7 @@ export function createDataSource(config: ConfigService) {
       Initial1795071600000,
       LoginLimits1795071600001,
       UserContact1795071600002,
+      DashboardIndex1795071600003,
     ],
     migrationsTransactionMode: 'none',
   });

@@ -14,6 +14,8 @@ import {
 import { Realtime } from '../src/realtime/realtime';
 import { ApiErrors } from '../src/common/errors';
 
+jest.setTimeout(30000);
+
 process.env.WORKERS_DISABLED = 'true';
 process.env.WEBHOOK_KEY = randomBytes(32).toString('base64');
 
@@ -196,6 +198,18 @@ describe('Obsera HTTP API (MySQL)', () => {
       .set('Authorization', tokens[1])
       .expect(404);
     await http
+      .get(api(`/dashboard/http-history?domainId=${domain.id}&period=1h`))
+      .set('Authorization', tokens[1])
+      .expect(404);
+    const emptyHistory = await first(
+      `/dashboard/http-history?domainId=${domain.id}&period=7d`,
+    ).expect(200);
+    expect(emptyHistory.body).toMatchObject({
+      points: [],
+      averageMs: null,
+      timeline: [{ status: 'NO_DATA' }],
+    });
+    await http
       .delete(api(`/domains/${domain.id}`))
       .set('Authorization', tokens[0])
       .expect(204);
@@ -343,6 +357,83 @@ describe('Obsera HTTP API (MySQL)', () => {
       .set('Authorization', token)
       .expect(200);
     expect(Number(dashboard.body.incidents)).toBe(1);
+    await db.query(
+      "UPDATE monitors SET status='UP' WHERE domain_id=? AND type IN ('SSL','DNS')",
+      [id],
+    );
+    await db.query(
+      "UPDATE monitors SET status='UNKNOWN' WHERE domain_id=? AND type='DOMAIN_EXPIRY'",
+      [id],
+    );
+    const headers = { Authorization: token };
+    const summary = () =>
+      http.get(api('/dashboard/summary')).set(headers).expect(200);
+    expect((await summary()).body).toMatchObject({
+      domains: 1,
+      up: 1,
+      down: 0,
+      other: 0,
+    });
+    const table = await http
+      .get(api('/domains?window=24h'))
+      .set(headers)
+      .expect(200);
+    expect(table.body[0]).toMatchObject({
+      status: 'UP',
+      ssl_status: 'UP',
+      dns_status: 'UP',
+      rdap_status: 'UNKNOWN',
+    });
+    const historyUrl = api(`/dashboard/http-history?domainId=${id}&period=1h`);
+    const history = await http.get(historyUrl).set(headers).expect(200);
+    expect(history.body.points).toHaveLength(6);
+    expect(
+      history.body.points.filter((sample) => sample.outcome === 'FAILURE'),
+    ).toEqual(
+      Array.from({ length: 4 }, () =>
+        expect.objectContaining({ duration_ms: null }),
+      ),
+    );
+    expect(history.body.averageMs).toBe(30);
+    await db.query(
+      `INSERT INTO check_runs (monitor_id,scheduled_at,checked_at,outcome,duration_ms,details)
+      VALUES (?,DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 DAY),DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 DAY),'SUCCESS',60,JSON_OBJECT())`,
+      [monitor.id],
+    );
+    const longerHistory = await http
+      .get(api(`/dashboard/http-history?domainId=${id}&period=7d`))
+      .set(headers)
+      .expect(200);
+    expect(longerHistory.body.points).toHaveLength(7);
+    expect(longerHistory.body.averageMs).toBe(40);
+    expect(history.body.timeline[0].status).toBe('NO_DATA');
+    for (const status of ['DOWN', 'PENDING', 'UNKNOWN', 'PAUSED']) {
+      await db.query('UPDATE monitors SET status=?,enabled=? WHERE id=?', [
+        status,
+        status !== 'PAUSED',
+        monitor.id,
+      ]);
+      const { body } = await summary();
+      expect(body.statuses[status]).toBe(1);
+      expect(body.down).toBe(status === 'DOWN' ? 1 : 0);
+      expect(body.up + body.down + body.other).toBe(body.domains);
+    }
+    const [ssl] = await db.query(
+      "SELECT id FROM monitors WHERE domain_id=? AND type='SSL'",
+      [id],
+    );
+    const expiry = new Date(Date.now() + 6 * 86400000).toISOString();
+    await db.query(
+      `INSERT INTO check_runs (monitor_id,scheduled_at,checked_at,outcome,details)
+      VALUES (?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),'SUCCESS',JSON_OBJECT('expiresAt',?,'remainingDays',99))`,
+      [ssl.id, expiry],
+    );
+    const updated = await summary();
+    expect(updated.body.expiry[0]).toMatchObject({
+      expires_at: expiry,
+      remainingDays: 6,
+    });
+
     const notification = app.get(NotificationWorker);
     sender.mockResolvedValueOnce({ status: 429, delay: 120 });
     await notification.processOne();

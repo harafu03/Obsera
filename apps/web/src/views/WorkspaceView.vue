@@ -5,6 +5,7 @@ import { api, message } from '../api/client'
 import { useSession } from '../stores/session'
 import { observeWorkspace } from '../api/realtime'
 
+const DashboardView = defineAsyncComponent(() => import('../components/DashboardView.vue'))
 const ResponseChart = defineAsyncComponent(() => import('../components/ResponseChart.vue'))
 
 type Row = Record<string, any>
@@ -12,7 +13,6 @@ const route = useRoute()
 const router = useRouter()
 const session = useSession()
 const rows = ref<Row[]>([])
-const activity = ref<Row[]>([])
 const history = ref<Row[]>([])
 const checks = ref<Row[]>([])
 const series = ref<{ checked_at: string; duration_ms: number; outcome: string }[]>([])
@@ -49,10 +49,7 @@ async function load() {
   const run = ++sequence
   const pageName = page.value
   try {
-    if (pageName === 'dashboard') {
-      const result = await Promise.all([get('/dashboard/summary'), get('/dashboard/activity'), get('/notification-channels/deliveries')])
-      if (run === sequence) [summary.value, activity.value, history.value] = result
-    } else if (pageName === 'domains') {
+    if (pageName === 'domains') {
       const result = await Promise.all([get('/domains'), get('/plans/usage')])
       if (run === sequence) [rows.value, usage.value] = result
     } else if (pageName === 'detail') {
@@ -67,6 +64,11 @@ async function load() {
     } else if (pageName === 'incidents') {
       const result = await get('/incidents')
       if (run === sequence) rows.value = result
+      const id = route.query.incident
+      if (typeof id === 'string' && /^\d+$/.test(id) && !incident.value) {
+        const selected = await get(`/incidents/${id}`)
+        if (run === sequence && !incident.value) incident.value = selected
+      }
     } else if (pageName === 'notifications') {
       const result = await Promise.all([get('/notification-channels'), get('/notification-channels/deliveries')])
       if (run === sequence) [rows.value, history.value] = result
@@ -147,9 +149,12 @@ watch(() => route.fullPath, () => {
 let timer: ReturnType<typeof setInterval>
 let stopRealtime: (() => void) | undefined
 onMounted(() => {
-  const reload = () => { if (!busy.value && !loading.value) void load() }
+  const reload = () => { if (page.value !== 'dashboard' && !busy.value && !loading.value) void load() }
   timer = setInterval(reload, 10000)
-  stopRealtime = observeWorkspace(reload)
+  watch(page, (value) => {
+    stopRealtime?.()
+    stopRealtime = value === 'dashboard' ? undefined : observeWorkspace(reload)
+  }, { immediate: true })
 })
 onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
 </script>
@@ -168,34 +173,14 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
       <button class="logout" :disabled="busy" @click="act(async () => { await session.logout(); await router.push('/login') })">로그아웃</button>
     </aside>
     <main class="content">
+      <DashboardView v-if="page === 'dashboard'" />
+      <template v-else>
       <header class="page-header">
         <div><RouterLink v-if="page === 'detail'" to="/domains">도메인 목록</RouterLink><h1>{{ title }}</h1></div>
-        <RouterLink v-if="page === 'dashboard'" class="primary button" to="/domains">도메인 등록</RouterLink>
       </header>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <p v-if="loading" role="status" class="muted">불러오는 중…</p>
-
-      <template v-else-if="page === 'dashboard'">
-        <div class="cards">
-          <div v-for="[name, value] in [['등록 도메인', summary.domains], ['정상', summary.up], ['장애', summary.down],
-            ['평균 HTTP 응답', formatNumber(summary.averageResponseMs, ' ms')], ['최근 장애', summary.incidents]]" :key="name" class="panel stat">
-            <span>{{ name }}</span><strong>{{ value ?? '—' }}</strong>
-          </div>
-        </div>
-        <section class="panel"><h2>SSL 만료 예정</h2>
-          <p v-if="!summary.expiry?.length" class="muted">30일 이내 만료 예정 인증서가 없습니다.</p>
-          <p v-for="domain in summary.expiry" :key="domain.id"><RouterLink :to="`/domains/${domain.id}`">{{ domain.hostname }}</RouterLink> · {{ domain.details.remainingDays }}일</p>
-        </section>
-        <section class="panel"><h2>최근 상태 변경</h2>
-          <p v-if="!activity.length" class="muted">기록된 상태 변경이 없습니다.</p>
-          <p v-for="event in activity" :key="event.id">{{ event.hostname }} · {{ event.type }} · {{ event.kind === 'DNS_CHANGED' ? 'DNS 레코드 변경' : event.details.to }} · {{ formatDate(event.created_at) }}</p>
-        </section>
-        <section class="panel"><h2>최근 알림</h2>
-          <p v-if="!history.length" class="muted">발송 기록이 없습니다.</p>
-          <p v-for="delivery in history.slice(0, 5)" :key="delivery.id">{{ delivery.name }} · {{ delivery.status }} · {{ formatDate(delivery.created_at) }}</p>
-        </section>
-      </template>
 
       <template v-else-if="page === 'domains'">
         <section class="panel">
@@ -305,6 +290,7 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
           <button :disabled="busy">변경하고 다시 로그인</button>
         </form>
       </section>
+      </template>
     </main>
   </div>
 </template>

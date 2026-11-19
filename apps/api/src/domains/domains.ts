@@ -17,6 +17,11 @@ import { IsOptional, IsString, Length, Matches } from 'class-validator';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { AccessGuard, UserId } from '../auth/auth.controller';
 import { Organizations, plans, validId } from '../organizations/organizations';
+import {
+  certificateDays,
+  httpMonitorJoin,
+  serviceStatus,
+} from './service-status';
 import { normalizeDomain } from './normalize';
 
 class CreateDomain {
@@ -135,32 +140,44 @@ export class DomainsController {
   ) {}
 
   @Get()
-  async list(@UserId() user: string, @Query('organizationId') org?: string) {
+  async list(
+    @UserId() user: string,
+    @Query('organizationId') org?: string,
+    @Query('window') window?: string,
+    @Query('after') after?: string,
+  ) {
     const organization = await this.organizations.scope(user, org);
-    return this.db.query(
-      `SELECT d.*, CASE
-        WHEN EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.status='DOWN') THEN 'DOWN'
-        WHEN EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.status='RECOVERING') THEN 'RECOVERING'
-        WHEN EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.status='DEGRADED') THEN 'DEGRADED'
-        WHEN EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.status='UNKNOWN') THEN 'UNKNOWN'
-        WHEN EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.status='PENDING') THEN 'PENDING'
-        WHEN NOT EXISTS (SELECT 1 FROM monitors x WHERE x.domain_id=d.id AND x.enabled=1) THEN 'PAUSED'
-        ELSE 'UP' END AS status, m.last_checked_at,
+    const days = window === '24h' ? 1 : plans[organization.plan].retentionDays;
+    return this.db
+      .query(
+        `SELECT d.*, ${serviceStatus} AS status, m.last_checked_at,
         (SELECT 100*AVG(c.outcome='SUCCESS') FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome!='UNKNOWN'
-          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)) AS uptime,
+          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS uptime,
         (SELECT AVG(c.duration_ms) FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome='SUCCESS'
-          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)) AS average_ms,
-        JSON_EXTRACT(cert.details,'$.remainingDays') AS ssl_days
-      FROM domains d JOIN monitors m ON m.domain_id=d.id AND m.type='HTTP'
+          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS average_ms,
+        JSON_UNQUOTE(JSON_EXTRACT(cert.details,'$.expiresAt')) AS ssl_expires_at,
+        COALESCE(tls_monitor.status,'UNKNOWN') AS ssl_status,
+        COALESCE(dns_monitor.status,'UNKNOWN') AS dns_status,
+        COALESCE(rdap_monitor.status,'UNKNOWN') AS rdap_status
+      FROM domains d ${httpMonitorJoin}
       LEFT JOIN monitors tls_monitor ON tls_monitor.domain_id=d.id AND tls_monitor.type='SSL'
+      LEFT JOIN monitors dns_monitor ON dns_monitor.domain_id=d.id AND dns_monitor.type='DNS'
+      LEFT JOIN monitors rdap_monitor ON rdap_monitor.domain_id=d.id AND rdap_monitor.type='DOMAIN_EXPIRY'
       LEFT JOIN check_runs cert ON cert.id=(SELECT id FROM check_runs WHERE monitor_id=tls_monitor.id ORDER BY checked_at DESC,id DESC LIMIT 1)
-      WHERE d.organization_id=? ORDER BY d.id`,
-      [
-        plans[organization.plan].retentionDays,
-        plans[organization.plan].retentionDays,
-        organization.id,
-      ],
-    );
+      WHERE d.organization_id=? AND d.id>? ORDER BY d.id LIMIT 50`,
+        [
+          days,
+          days,
+          organization.id,
+          after === undefined ? '0' : validId(after),
+        ],
+      )
+      .then((rows) =>
+        rows.map((row) => ({
+          ...row,
+          ssl_days: certificateDays(row.ssl_expires_at),
+        })),
+      );
   }
 
   @Post()

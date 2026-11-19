@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('registers, signs in, opens a new domain, and configures Discord', async ({ page }) => {
+  test.setTimeout(90000);
   const email = `${randomUUID()}@example.com`;
   const password = 'obsera123';
   await page.goto('/register');
@@ -14,6 +15,9 @@ test('registers, signs in, opens a new domain, and configures Discord', async ({
   await page.getByLabel('비밀번호 확인').fill(password);
   await page.getByRole('button', { name: '가입하기' }).click();
   await expect(page.getByRole('heading', { name: '대시보드' })).toBeVisible();
+  await expect(page.getByText('표시할 도메인이 없습니다.')).toBeVisible();
+  await expect(page.getByText('실시간 연결됨', { exact: true })).toBeVisible();
+
 
   await page.getByRole('button', { name: '로그아웃' }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -42,4 +46,39 @@ test('registers, signs in, opens a new domain, and configures Discord', async ({
   await page.reload();
   await expect(page.getByRole('heading', { name: '알림 설정' })).toBeVisible();
   await expect(page.getByRole('button', { name: '비활성화' })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  let socketAllowed = false;
+  await page.route('**/socket.io/**', (route) => socketAllowed ? route.continue() : route.abort());
+  await page.route('**/api/v1/dashboard/summary', (route) =>
+    route.fulfill({ status: 503, json: { message: '대시보드 조회 실패' } }), { times: 1 });
+  await page.getByRole('link', { name: '대시보드' }).click();
+  await expect(page.getByRole('alert')).toContainText('대시보드 조회 실패');
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  const table = page.getByRole('region', { name: '도메인 상태 표' });
+  await expect(table.getByRole('link', { name: 'monitor.example.com' })).toBeVisible();
+  await expect(table.getByText('검사 대기', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '관제 요약' })).toContainText('등록 도메인');
+  await expect(page.getByText('선택 기간에 수집된 HTTP 검사 결과가 없습니다.')).toBeVisible();
+  await expect(page.getByText('실시간 연결 끊김 · 자동 갱신 중', { exact: true })).toBeVisible();
+  const synchronized = page.waitForResponse('**/api/v1/dashboard/summary');
+  socketAllowed = true;
+  await expect(page.getByText('실시간 연결됨', { exact: true })).toBeVisible({ timeout: 12000 });
+  expect((await synchronized).ok()).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  const start = new Date(Date.now() - 3600000).toISOString();
+  const end = new Date().toISOString();
+  await page.route('**/api/v1/dashboard/http-history?**', (route) => route.fulfill({
+    json: { start, end, timelineStart: start, gapMs: 600000, averageMs: 42,
+      points: [{ checked_at: start, duration_ms: 42, outcome: 'SUCCESS' }, { checked_at: end, duration_ms: null, outcome: 'FAILURE' }],
+      timeline: [{ start, end, status: 'UP', incidentId: null }] },
+  }));
+  await page.getByRole('button', { name: '1시간', exact: true }).click();
+  await expect(page.getByText('선택 기간 평균 42 ms · 실패 1회')).toBeVisible();
+  await expect(page.getByRole('img', { name: '시간별 HTTP 응답시간 차트' })).toBeVisible();
+  const segment = page.getByRole('button', { name: /^정상 · / });
+  await segment.focus();
+  await expect(page.getByRole('heading', { name: '최근 24시간 가동률 타임라인' })).toBeVisible();
+
 });

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   NotFoundException,
@@ -8,6 +9,12 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AccessGuard, UserId } from '../auth/auth.controller';
+import {
+  certificateDays,
+  httpMonitorJoin,
+  serviceStatus,
+} from '../domains/service-status';
+import { buildTimeline } from './timeline';
 import { Domains } from '../domains/domains';
 import { Organizations, plans, validId } from '../organizations/organizations';
 
@@ -23,41 +30,147 @@ export class DashboardController {
   @Get('dashboard/summary')
   async summary(@UserId() user: string, @Query('organizationId') id?: string) {
     const org = await this.organizations.scope(user, id);
-    const retention = plans[org.plan].retentionDays;
-    const [counts] = await this.db.query(
-      `SELECT COUNT(*) AS domains,
-      COUNT(CASE WHEN NOT EXISTS(SELECT 1 FROM monitors m WHERE m.domain_id=d.id AND m.status!='UP') THEN 1 END) AS up,
-      COUNT(CASE WHEN EXISTS(SELECT 1 FROM monitors m WHERE m.domain_id=d.id AND m.status='DOWN') THEN 1 END) AS down
-      FROM domains d WHERE d.organization_id=?`,
-      [org.id],
+    const [states, [checks], [incidents], certificates] = await Promise.all([
+      this.db.query(
+        `SELECT ${serviceStatus} AS status, COUNT(*) AS total
+        FROM domains d ${httpMonitorJoin} WHERE d.organization_id=? GROUP BY ${serviceStatus}`,
+        [org.id],
+      ),
+      this.db.query(
+        `SELECT AVG(c.duration_ms) AS averageResponseMs
+        FROM domains d JOIN monitors m ON m.domain_id=d.id AND m.type='HTTP'
+        JOIN check_runs c ON c.monitor_id=m.id
+        WHERE d.organization_id=? AND c.outcome='SUCCESS'
+        AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 24 HOUR)`,
+        [org.id],
+      ),
+      this.db.query(
+        `SELECT COUNT(*) AS incidents FROM incidents i JOIN monitors m ON m.id=i.monitor_id AND m.type='HTTP'
+        JOIN domains d ON d.id=m.domain_id WHERE d.organization_id=? AND i.opened_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 24 HOUR)`,
+        [org.id],
+      ),
+      this.db.query(
+        `SELECT d.id,d.hostname,c.details,c.checked_at,
+        JSON_UNQUOTE(JSON_EXTRACT(c.details,'$.expiresAt')) AS expires_at
+        FROM domains d LEFT JOIN monitors m ON m.domain_id=d.id AND m.type='SSL'
+        LEFT JOIN check_runs c ON c.id=(SELECT id FROM check_runs WHERE monitor_id=m.id ORDER BY checked_at DESC,id DESC LIMIT 1)
+        WHERE d.organization_id=? ORDER BY d.id`,
+        [org.id],
+      ),
+    ]);
+    const statuses = Object.fromEntries(
+      [
+        'UP',
+        'DOWN',
+        'DEGRADED',
+        'RECOVERING',
+        'PENDING',
+        'UNKNOWN',
+        'PAUSED',
+      ].map((key) => [key, 0]),
     );
-    const [checks] = await this.db.query(
-      `SELECT AVG(c.duration_ms) AS averageResponseMs
-      FROM check_runs c JOIN monitors m ON m.id=c.monitor_id JOIN domains d ON d.id=m.domain_id
-      WHERE d.organization_id=? AND m.type='HTTP' AND c.outcome='SUCCESS'
-      AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)`,
-      [org.id, retention],
+    for (const state of states) statuses[state.status] = Number(state.total);
+    const domains = Object.values(statuses).reduce(
+      (total, count) => total + count,
+      0,
     );
-    const [incidents] = await this.db.query(
-      `SELECT COUNT(*) AS incidents FROM incidents i JOIN monitors m ON m.id=i.monitor_id
-      JOIN domains d ON d.id=m.domain_id WHERE d.organization_id=? AND i.opened_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)`,
-      [org.id, retention],
+    const certificateRows = certificates.map((row) => ({
+      ...row,
+      remainingDays: certificateDays(row.expires_at),
+    }));
+    return {
+      domains,
+      up: statuses.UP,
+      down: statuses.DOWN,
+      other: domains - statuses.UP - statuses.DOWN,
+      statuses,
+      ...checks,
+      incidents: Number(incidents.incidents),
+      expiry: certificateRows
+        .filter((row) => row.remainingDays !== null && row.remainingDays <= 30)
+        .sort((first, second) => first.remainingDays - second.remainingDays),
+      sslUnknown: certificateRows.filter((row) => row.remainingDays === null),
+      updatedAt: new Date(),
+    };
+  }
+
+  @Get('dashboard/http-history')
+  async history(
+    @UserId() user: string,
+    @Query('domainId') domainId: string,
+    @Query('period') period = '24h',
+  ) {
+    const periods = { '1h': 1, '24h': 24, '7d': 168 };
+    if (!Object.prototype.hasOwnProperty.call(periods, period))
+      throw new BadRequestException('Invalid period');
+    const domain = await this.domains.get(user, validId(domainId));
+    const [monitor] = await this.db.query(
+      "SELECT id,interval_seconds,status,enabled FROM monitors WHERE domain_id=? AND type='HTTP'",
+      [domain.id],
     );
-    const expiry = await this.db.query(
-      `SELECT d.id,d.hostname,c.details,c.checked_at FROM domains d
-      JOIN monitors m ON m.domain_id=d.id AND m.type='SSL'
-      JOIN check_runs c ON c.id=(SELECT id FROM check_runs WHERE monitor_id=m.id ORDER BY checked_at DESC,id DESC LIMIT 1)
-      WHERE d.organization_id=? AND JSON_EXTRACT(c.details,'$.remainingDays') BETWEEN 0 AND 30`,
-      [org.id],
-    );
-    return { ...counts, ...checks, ...incidents, expiry };
+    const end = new Date();
+    const start = new Date(+end - periods[period] * 3600000);
+    const timelineStart = new Date(+end - 86400000);
+    const gapMs = monitor ? monitor.interval_seconds * 2000 : 0;
+    const evidenceStart = new Date(Math.min(+start, +timelineStart - gapMs));
+    const [samples, events, anchor] = monitor
+      ? await Promise.all([
+          this.db.query(
+            `SELECT checked_at,duration_ms,outcome FROM check_runs WHERE monitor_id=? AND checked_at>=?
+        AND checked_at<=? ORDER BY checked_at,id LIMIT 12000`,
+            [monitor.id, evidenceStart, end],
+          ),
+          this.db.query(
+            `SELECT e.created_at,e.details,e.incident_id,i.cause FROM incident_events e
+        LEFT JOIN incidents i ON i.id=e.incident_id WHERE e.monitor_id=? AND e.kind='STATUS_CHANGED'
+        AND e.created_at>=? AND e.created_at<=? ORDER BY e.created_at,e.id`,
+            [monitor.id, timelineStart, end],
+          ),
+          this.db.query(
+            `SELECT e.created_at,e.details,e.incident_id,i.cause FROM incident_events e
+        LEFT JOIN incidents i ON i.id=e.incident_id WHERE e.monitor_id=? AND e.kind='STATUS_CHANGED'
+        AND e.created_at<? ORDER BY e.created_at DESC,e.id DESC LIMIT 1`,
+            [monitor.id, timelineStart],
+          ),
+        ])
+      : [[], [], []];
+    const points = samples
+      .filter((sample) => sample.checked_at >= start)
+      .map((sample) => ({
+        checked_at: sample.checked_at,
+        outcome: sample.outcome,
+        duration_ms: sample.outcome === 'SUCCESS' ? sample.duration_ms : null,
+      }));
+    const successful = points.filter((point) => point.duration_ms !== null);
+    const initialStatus =
+      events[0]?.details.from ??
+      (monitor?.enabled === 0 ? 'PAUSED' : monitor?.status);
+    return {
+      start,
+      end,
+      timelineStart,
+      gapMs,
+      points,
+      averageMs: successful.length
+        ? successful.reduce((sum, point) => sum + point.duration_ms, 0) /
+          successful.length
+        : null,
+      timeline: buildTimeline(
+        +timelineStart,
+        +end,
+        gapMs,
+        samples,
+        [...anchor, ...events],
+        initialStatus,
+      ),
+    };
   }
 
   @Get('dashboard/activity')
   async activity(@UserId() user: string, @Query('organizationId') id?: string) {
     const org = await this.organizations.scope(user, id);
     return this.db.query(
-      `SELECT e.id,e.kind,e.details,e.created_at,d.hostname,m.type
+      `SELECT e.id,e.kind,e.details,e.created_at,d.hostname,d.id AS domain_id,m.type
       FROM incident_events e JOIN monitors m ON m.id=e.monitor_id JOIN domains d ON d.id=m.domain_id
       WHERE d.organization_id=? AND e.created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)
       ORDER BY e.id DESC LIMIT 30`,
