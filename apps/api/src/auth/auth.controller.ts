@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   CanActivate,
   Controller,
@@ -15,7 +16,8 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { IsEmail, IsString, Length } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsEmail, IsString, Length, Matches } from 'class-validator';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 
@@ -32,6 +34,19 @@ export class LoginDto {
 export class RegisterDto extends LoginDto {
   @Length(9, 128)
   declare password: string;
+
+  @IsString()
+  @Length(9, 128)
+  passwordConfirmation: string;
+
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.replace(/[ ()-]/g, '') : value,
+  )
+  @IsString()
+  @Matches(/^\+?[0-9]{8,15}$/, {
+    message: '전화번호는 숫자 8~15자리로 입력하세요.',
+  })
+  phoneNumber: string;
 }
 
 class PasswordDto {
@@ -65,12 +80,13 @@ export class AccessGuard implements CanActivate {
   }
 }
 
-const cookieOptions = () => ({
+const cookieOptions = (request: Request) => ({
   httpOnly: true,
   sameSite: 'strict' as const,
   secure:
     process.env.NODE_ENV === 'production' ||
-    process.env.COOKIE_SECURE === 'true',
+    process.env.COOKIE_SECURE === 'true' ||
+    request.headers.origin?.startsWith('https://') === true,
   path: '/api/v1/auth',
 });
 
@@ -80,9 +96,17 @@ export class AuthController {
 
   @Post('register')
   register(@Body() body: RegisterDto, @Req() request: Request) {
+    this.verifyOrigin(request);
+    if (body.password !== body.passwordConfirmation) {
+      throw new BadRequestException({
+        code: 'PASSWORD_MISMATCH',
+        message: '비밀번호가 일치하지 않습니다.',
+      });
+    }
     return this.auth.register(
       body.email,
       body.password,
+      body.phoneNumber,
       request.ip ?? request.socket.remoteAddress,
     );
   }
@@ -101,7 +125,7 @@ export class AuthController {
       request.ip ?? request.socket.remoteAddress,
     );
     response.cookie('obsera_refresh', session.token, {
-      ...cookieOptions(),
+      ...cookieOptions(request),
       maxAge: 30 * 86400000,
     });
     return { accessToken: session.accessToken };
@@ -116,7 +140,7 @@ export class AuthController {
     this.verifyOrigin(request);
     const session = await this.auth.refresh(this.refreshToken(request));
     response.cookie('obsera_refresh', session.token, {
-      ...cookieOptions(),
+      ...cookieOptions(request),
       maxAge: 30 * 86400000,
     });
     return { accessToken: session.accessToken };
@@ -130,7 +154,7 @@ export class AuthController {
   ) {
     this.verifyOrigin(request);
     await this.auth.logout(this.refreshToken(request, false));
-    response.clearCookie('obsera_refresh', cookieOptions());
+    response.clearCookie('obsera_refresh', cookieOptions(request));
   }
 
   @Patch('password')
@@ -139,10 +163,11 @@ export class AuthController {
   async changePassword(
     @UserId() user: string,
     @Body() body: PasswordDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
     await this.auth.changePassword(user, body.currentPassword, body.password);
-    response.clearCookie('obsera_refresh', cookieOptions());
+    response.clearCookie('obsera_refresh', cookieOptions(request));
   }
 
   @Get('me')
@@ -161,12 +186,19 @@ export class AuthController {
 
   private verifyOrigin(request: Request) {
     const origin = request.headers.origin;
+    const fetchSite = request.headers['sec-fetch-site'];
+    if (fetchSite === 'cross-site') throw new ForbiddenException();
     if (
-      origin &&
-      origin !== (process.env.WEB_ORIGIN ?? 'http://localhost:5173')
+      !origin ||
+      origin === (process.env.WEB_ORIGIN ?? 'http://localhost:5173')
     )
-      throw new ForbiddenException();
-    if (request.headers['sec-fetch-site'] === 'cross-site')
-      throw new ForbiddenException();
+      return;
+    // Browsers set Fetch Metadata before Vite or Codespaces forwards the request.
+    if (process.env.NODE_ENV !== 'production' && fetchSite === 'same-origin')
+      return;
+    throw new ForbiddenException({
+      code: 'AUTH_ORIGIN_BLOCKED',
+      message: '현재 주소에서는 인증 요청이 허용되지 않습니다.',
+    });
   }
 }

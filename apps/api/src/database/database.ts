@@ -2,6 +2,7 @@ import { Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { LoginLimits1795071600001 } from './login-limits';
+import { UserContact1795071600002 } from './user-contact';
 import { Initial1795071600000 } from './initial';
 
 export function createDataSource(config: ConfigService) {
@@ -16,7 +17,11 @@ export function createDataSource(config: ConfigService) {
     supportBigNumbers: true,
     bigNumberStrings: true,
     synchronize: false,
-    migrations: [Initial1795071600000, LoginLimits1795071600001],
+    migrations: [
+      Initial1795071600000,
+      LoginLimits1795071600001,
+      UserContact1795071600002,
+    ],
     migrationsTransactionMode: 'none',
   });
 }

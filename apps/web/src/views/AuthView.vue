@@ -10,14 +10,27 @@ const session = useSession()
 const register = computed(() => route.name === 'register')
 const email = ref('')
 const password = ref('')
+const passwordConfirmation = ref('')
+const phoneNumber = ref('')
 const error = ref('')
 const busy = ref(false)
 
 async function submit() {
-  busy.value = true
   error.value = ''
+  if (register.value && password.value !== passwordConfirmation.value) {
+    error.value = '비밀번호가 일치하지 않습니다.'
+    return
+  }
+  busy.value = true
   try {
-    if (register.value) await api.post('/auth/register', { email: email.value, password: password.value })
+    if (register.value) {
+      await api.post('/auth/register', {
+        email: email.value,
+        password: password.value,
+        passwordConfirmation: passwordConfirmation.value,
+        phoneNumber: phoneNumber.value,
+      })
+    }
     await session.login(email.value, password.value)
     await router.push('/')
   } catch (cause) {
@@ -37,7 +50,12 @@ async function submit() {
         <label>이메일<input v-model="email" type="email" required maxlength="254" autocomplete="email" /></label>
         <label>비밀번호<input v-model="password" type="password" required maxlength="128"
           :minlength="register ? 9 : 1" :autocomplete="register ? 'new-password' : 'current-password'" /></label>
-        <p v-if="register" class="muted">비밀번호는 최소 9자여야 합니다.</p>
+        <template v-if="register">
+          <p class="muted">비밀번호는 최소 9자여야 합니다.</p>
+          <label>비밀번호 확인<input v-model="passwordConfirmation" type="password" required minlength="9"
+            maxlength="128" autocomplete="new-password" /></label>
+          <label>전화번호<input v-model.trim="phoneNumber" type="tel" required maxlength="32" autocomplete="tel" /></label>
+        </template>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button class="primary" :disabled="busy">{{ register ? '가입하기' : '로그인' }}</button>
       </form>

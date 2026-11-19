@@ -7,6 +7,11 @@ test('registers, signs in, opens a new domain, and configures Discord', async ({
   await page.goto('/register');
   await page.getByLabel('이메일').fill(email);
   await page.getByLabel('비밀번호', { exact: true }).fill(password);
+  await page.getByLabel('비밀번호 확인').fill('mismatch9');
+  await page.getByLabel('전화번호').fill('+1 202 555 0143');
+  await page.getByRole('button', { name: '가입하기' }).click();
+  await expect(page.getByRole('alert')).toHaveText('비밀번호가 일치하지 않습니다.');
+  await page.getByLabel('비밀번호 확인').fill(password);
   await page.getByRole('button', { name: '가입하기' }).click();
   await expect(page.getByRole('heading', { name: '대시보드' })).toBeVisible();
 

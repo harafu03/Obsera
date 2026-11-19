@@ -22,6 +22,12 @@ describe('Obsera HTTP API (MySQL)', () => {
   const workerEmail = `${randomUUID()}@example.com`;
   const emails = [`${randomUUID()}@example.com`, `${randomUUID()}@example.com`];
   const password = 'obsera123';
+  const registration = (email: string) => ({
+    email,
+    password,
+    passwordConfirmation: password,
+    phoneNumber: '+1 (202) 555-0143',
+  });
   const ip = `2001:db8:${randomBytes(2).toString('hex')}:${randomBytes(2).toString('hex')}::1`;
   const api = (path: string) => `/api/v1${path}`;
 
@@ -68,19 +74,40 @@ describe('Obsera HTTP API (MySQL)', () => {
     await http
       .post(api('/auth/register'))
       .set('X-Forwarded-For', ip)
-      .send({ email: emails[0], password: 'obsera12' })
+      .send({ ...registration(emails[0]), password: 'obsera12' })
       .expect(400);
+    await http
+      .post(api('/auth/register'))
+      .set('X-Forwarded-For', ip)
+      .send({ ...registration(emails[0]), passwordConfirmation: 'mismatch9' })
+      .expect(400)
+      .expect(({ body }) => {
+        expect(body.code).toBe('PASSWORD_MISMATCH');
+      });
+    await http
+      .post(api('/auth/register'))
+      .set('X-Forwarded-For', ip)
+      .send({ ...registration(emails[0]), phoneNumber: 'invalid' })
+      .expect(400);
+    await http
+      .post(api('/auth/login'))
+      .set('Origin', 'https://untrusted.example.com')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .send({ email: emails[0], password })
+      .expect(403);
     const tokens: string[] = [];
     const cookies: string[] = [];
     for (const email of emails) {
       await http
         .post(api('/auth/register'))
         .set('X-Forwarded-For', ip)
-        .send({ email, password })
+        .send(registration(email))
         .expect(201);
       const login = await http
         .post(api('/auth/login'))
         .set('X-Forwarded-For', ip)
+        .set('Origin', 'https://obsera-dev.example.com')
+        .set('Sec-Fetch-Site', 'same-origin')
         .send({ email, password })
         .expect(200);
       tokens.push(`Bearer ${login.body.accessToken}`);
@@ -89,10 +116,14 @@ describe('Obsera HTTP API (MySQL)', () => {
     await http
       .post(api('/auth/register'))
       .set('X-Forwarded-For', ip)
-      .send({ email: emails[0], password })
+      .send(registration(emails[0]))
       .expect(409);
     const first = (path: string) =>
       http.get(api(path)).set('Authorization', tokens[0]);
+    expect((await first('/auth/me').expect(200)).body).toMatchObject({
+      phone_number: '+12025550143',
+      is_verified: true,
+    });
     expect((await first('/organizations').expect(200)).body[0]).toMatchObject({
       plan: 'FREE',
       role: 'OWNER',
@@ -203,7 +234,7 @@ describe('Obsera HTTP API (MySQL)', () => {
     await http
       .post(api('/auth/register'))
       .set('X-Forwarded-For', ip)
-      .send({ email: workerEmail, password })
+      .send(registration(workerEmail))
       .expect(201);
     const login = await http
       .post(api('/auth/login'))

@@ -35,15 +35,20 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
-  async register(email: string, password: string, ip: string) {
+  async register(
+    email: string,
+    password: string,
+    phoneNumber: string,
+    ip: string,
+  ) {
     await this.limitAttempt('register', ip, 10);
     email = email.trim().toLowerCase();
     const passwordDigest = await passwordHash(password);
     try {
       return await this.db.transaction(async (tx) => {
         const user = await tx.query(
-          'INSERT INTO users (email,password_hash) VALUES (?,?)',
-          [email, passwordDigest],
+          'INSERT INTO users (email,password_hash,phone_number) VALUES (?,?,?)',
+          [email, passwordDigest, phoneNumber],
         );
         const organization = await tx.query(
           "INSERT INTO organizations (name,plan) VALUES ('Personal','FREE')",
@@ -238,9 +243,9 @@ export class AuthService {
 
   async me(userId: string) {
     const [user] = await this.db.query(
-      'SELECT id,email,created_at FROM users WHERE id=?',
+      'SELECT id,email,created_at,phone_number,is_verified FROM users WHERE id=?',
       [userId],
     );
-    return user;
+    return { ...user, is_verified: Boolean(user.is_verified) };
   }
 }

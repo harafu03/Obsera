@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-5173번 포트의 Vue 앱에 접속해 가입하고 도메인을 등록하세요. NestJS는 3000번 포트에서 실행되며 Vite가 API와 Socket.IO 요청을 프록시합니다. 개발용 Swagger UI는 `/api/docs`, API 준비 상태는 `/api/v1/health/ready`입니다. Codespaces 웹 접속 시 `.env`의 `WEB_ORIGIN`을 5173번 HTTPS 포워딩 주소로 바꾸고 `COOKIE_SECURE=true`를 설정하세요.
+5173번 포트의 Vue 앱에 접속해 가입하고 도메인을 등록하세요. NestJS는 3000번 포트에서 실행되며 Vite가 API와 Socket.IO 요청을 프록시합니다. 개발용 Swagger UI는 `/api/docs`, API 준비 상태는 `/api/v1/health/ready`입니다. Codespaces에서는 5173번 HTTPS 포워딩 주소로 접속하세요. 개발 환경은 브라우저의 동일 출처 인증 요청을 허용하고 HTTPS 요청에는 Secure 쿠키를 사용합니다. 운영 환경의 허용 주소는 `WEB_ORIGIN`으로 설정합니다.
 
 도메인 URL에 경로, 쿼리 또는 프래그먼트가 있으면 루트 경로만 등록됩니다. 스킴을 생략하면 HTTPS를 사용합니다. `www`와 루트 도메인은 별개입니다. FREE 요금제는 조직당 도메인 3개, Discord 채널 1개 및 HTTP 5분 검사 주기를 제공합니다.
 
