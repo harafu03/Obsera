@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 
 test('registers, signs in, opens a new domain, and configures Discord', async ({ page }) => {
   const email = `${randomUUID()}@example.com`;
-  const password = 'browser-test-only password';
+  const password = 'obsera123';
   await page.goto('/register');
   await page.getByLabel('이메일').fill(email);
   await page.getByLabel('비밀번호', { exact: true }).fill(password);

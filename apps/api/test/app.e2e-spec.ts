@@ -21,7 +21,7 @@ describe('Obsera HTTP API (MySQL)', () => {
   let app: INestApplication;
   const workerEmail = `${randomUUID()}@example.com`;
   const emails = [`${randomUUID()}@example.com`, `${randomUUID()}@example.com`];
-  const password = 'a longer test password';
+  const password = 'obsera123';
   const ip = `2001:db8:${randomBytes(2).toString('hex')}:${randomBytes(2).toString('hex')}::1`;
   const api = (path: string) => `/api/v1${path}`;
 
@@ -68,7 +68,7 @@ describe('Obsera HTTP API (MySQL)', () => {
     await http
       .post(api('/auth/register'))
       .set('X-Forwarded-For', ip)
-      .send({ email: emails[0], password: 'short' })
+      .send({ email: emails[0], password: 'obsera12' })
       .expect(400);
     const tokens: string[] = [];
     const cookies: string[] = [];
@@ -124,11 +124,9 @@ describe('Obsera HTTP API (MySQL)', () => {
       const received = new Promise((resolve) =>
         allowed.once('monitor.check.completed', resolve),
       );
-      app
-        .get(Realtime)
-        .emit(firstOrg, 'monitor.check.completed', {
-          monitorId: 'integration',
-        });
+      app.get(Realtime).emit(firstOrg, 'monitor.check.completed', {
+        monitorId: 'integration',
+      });
       await expect(received).resolves.toEqual({ monitorId: 'integration' });
       expect(leaked).not.toHaveBeenCalled();
     } finally {
@@ -186,6 +184,18 @@ describe('Obsera HTTP API (MySQL)', () => {
       .get(api('/auth/me'))
       .set('Authorization', `Bearer ${rotated.body.accessToken}`)
       .expect(401);
+    const changePassword = (nextPassword: string) =>
+      http
+        .patch(api('/auth/password'))
+        .set('Authorization', tokens[1])
+        .send({ currentPassword: password, password: nextPassword });
+    await changePassword('obsera12').expect(400);
+    await changePassword('newpass99').expect(204);
+    await http
+      .post(api('/auth/login'))
+      .set('X-Forwarded-For', ip)
+      .send({ email: emails[1], password: 'newpass99' })
+      .expect(200);
   });
 
   it('persists check results, opens and resolves one incident, and records transactional notifications', async () => {

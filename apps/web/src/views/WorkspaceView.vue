@@ -301,7 +301,7 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
         <h2>비밀번호 변경</h2>
         <form class="stack" @submit.prevent="changePassword">
           <label>현재 비밀번호<input v-model="currentPassword" required maxlength="128" type="password" autocomplete="current-password" /></label>
-          <label>새 비밀번호<input v-model="password" required minlength="12" maxlength="128" type="password" autocomplete="new-password" /></label>
+          <label>새 비밀번호<input v-model="password" required minlength="9" maxlength="128" type="password" autocomplete="new-password" /></label>
           <button :disabled="busy">변경하고 다시 로그인</button>
         </form>
       </section>

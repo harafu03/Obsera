@@ -30,7 +30,7 @@ export class LoginDto {
 }
 
 export class RegisterDto extends LoginDto {
-  @Length(12, 128)
+  @Length(9, 128)
   declare password: string;
 }
 
@@ -40,7 +40,7 @@ class PasswordDto {
   currentPassword: string;
 
   @IsString()
-  @Length(12, 128)
+  @Length(9, 128)
   password: string;
 }
 

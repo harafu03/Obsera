@@ -36,8 +36,8 @@ async function submit() {
       <form class="stack" @submit.prevent="submit">
         <label>이메일<input v-model="email" type="email" required maxlength="254" autocomplete="email" /></label>
         <label>비밀번호<input v-model="password" type="password" required maxlength="128"
-          :minlength="register ? 12 : 1" :autocomplete="register ? 'new-password' : 'current-password'" /></label>
-        <p v-if="register" class="muted">비밀번호는 최소 12자여야 합니다.</p>
+          :minlength="register ? 9 : 1" :autocomplete="register ? 'new-password' : 'current-password'" /></label>
+        <p v-if="register" class="muted">비밀번호는 최소 9자여야 합니다.</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button class="primary" :disabled="busy">{{ register ? '가입하기' : '로그인' }}</button>
       </form>
