@@ -207,6 +207,9 @@ describe('Obsera HTTP API (MySQL)', () => {
     expect(emptyHistory.body).toMatchObject({
       points: [],
       averageMs: null,
+      uptime: null,
+      successes: 0,
+      eligibleSamples: 0,
       timeline: [{ status: 'NO_DATA' }],
     });
     await http
@@ -394,7 +397,16 @@ describe('Obsera HTTP API (MySQL)', () => {
         expect.objectContaining({ duration_ms: null }),
       ),
     );
-    expect(history.body.averageMs).toBe(30);
+    expect(history.body).toMatchObject({
+      averageMs: 30,
+      successes: 2,
+      eligibleSamples: 6,
+    });
+    expect(history.body.uptime).toBeCloseTo(100 / 3);
+    expect(Number(table.body[0].average_ms)).toBe(history.body.averageMs);
+    expect(Number(list.body[0].average_ms)).toBe(
+      Number(metrics.body.averageMs),
+    );
     await db.query(
       `INSERT INTO check_runs (monitor_id,scheduled_at,checked_at,outcome,duration_ms,details)
       VALUES (?,DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 DAY),DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 DAY),'SUCCESS',60,JSON_OBJECT())`,
@@ -407,6 +419,45 @@ describe('Obsera HTTP API (MySQL)', () => {
     expect(longerHistory.body.points).toHaveLength(7);
     expect(longerHistory.body.averageMs).toBe(40);
     expect(history.body.timeline[0].status).toBe('NO_DATA');
+    expect(longerHistory.body.uptime).toBe(history.body.uptime);
+    const retainedMetrics = await http
+      .get(api(`/domains/${id}/metrics`))
+      .set(headers)
+      .expect(200);
+    expect(Number(retainedMetrics.body.averageMs)).toBe(
+      longerHistory.body.averageMs,
+    );
+
+    await db.query(
+      `UPDATE check_runs SET checked_at=DATE_SUB(checked_at,INTERVAL 2 DAY)
+      WHERE monitor_id=? AND outcome='FAILURE'`,
+      [monitor.id],
+    );
+    await db.query(
+      `INSERT INTO check_runs (monitor_id,scheduled_at,checked_at,outcome,details)
+      VALUES (?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),'UNKNOWN',JSON_OBJECT())`,
+      [monitor.id],
+    );
+    const observed = await http.get(historyUrl).set(headers).expect(200);
+    expect(observed.body).toMatchObject({
+      uptime: 100,
+      successes: 2,
+      eligibleSamples: 2,
+      timeline: expect.arrayContaining([
+        expect.objectContaining({ status: 'NO_DATA' }),
+        expect.objectContaining({ status: 'UP' }),
+      ]),
+    });
+    const observedTable = await http
+      .get(api('/domains?window=24h'))
+      .set(headers)
+      .expect(200);
+    expect(observedTable.body[0]).toMatchObject({
+      status: 'UP',
+      rdap_status: 'UNKNOWN',
+    });
+    expect(Number(observedTable.body[0].uptime)).toBe(100);
+    expect(Number(observedTable.body[0].eligibleSamples)).toBe(2);
     for (const status of ['DOWN', 'PENDING', 'UNKNOWN', 'PAUSED']) {
       await db.query('UPDATE monitors SET status=?,enabled=? WHERE id=?', [
         status,

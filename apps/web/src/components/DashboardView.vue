@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api, message } from '../api/client'
+import { formatResponseMs, formatUptime, responsePeriods, responsePeriodLabel, type HttpHistory, type ResponsePeriod } from './http-metrics'
 import MetricInfo from './MetricInfo.vue'
 import { observeWorkspace } from '../api/realtime'
 
@@ -12,10 +13,10 @@ const statusLabels: Record<string, string> = {
 const monitorIcons: Record<string, string> = { HTTP: '◎', SSL: '◇', DNS: '⌘', DOMAIN_EXPIRY: '◷' }
 type SqlNumber = number | string
 type Certificate = { id: string; hostname: string; expires_at: string | null; remainingDays: number | null }
-type Domain = { id: string; hostname: string; label: string | null; status: string; uptime: SqlNumber | null; average_ms: SqlNumber | null; ssl_status: string; dns_status: string; rdap_status: string; ssl_days: number | null; ssl_expires_at: string | null; last_checked_at: string | null }
+type Domain = { id: string; hostname: string; label: string | null; status: string; uptime: SqlNumber | null; successes: SqlNumber; eligibleSamples: SqlNumber; average_ms: SqlNumber | null; ssl_status: string; dns_status: string; rdap_status: string; ssl_days: number | null; ssl_expires_at: string | null; last_checked_at: string | null }
 type Summary = { domains: number; up: number; down: number; other: number; statuses: Record<string, number>; averageResponseMs: SqlNumber | null; incidents: number; expiry: Certificate[]; sslUnknown: Certificate[]; updatedAt: string }
 type Segment = { start: string; end: string; status: string; incidentId: string | null; incidentCause: string | null }
-type History = { start: string; end: string; timelineStart: string; gapMs: number; averageMs: number | null; points: { checked_at: string; duration_ms: number | null; outcome: string }[]; timeline: Segment[] }
+type History = HttpHistory & { timelineStart: string; uptime: number | null; successes: number; eligibleSamples: number; timeline: Segment[] }
 type Activity = { id: string; domain_id: string; hostname: string; type: string; kind: string; details: { to?: string }; created_at: string }
 type Incident = { id: string; domain_id: string; hostname: string; type: string; cause: string; opened_at: string; resolved_at: string | null }
 type Delivery = { id: string; name: string; status: string; created_at: string }
@@ -29,7 +30,7 @@ const history = shallowRef<History>()
 const selected = ref('')
 const offset = ref('')
 const previousOffsets = ref<string[]>([])
-const period = ref('24h')
+const period = ref<ResponsePeriod>('24h')
 const error = ref('')
 const chartError = ref('')
 const loading = ref(true)
@@ -139,7 +140,7 @@ const cards = computed(() => [
   { label: '등록 도메인', icon: '◎', value: summary.value?.domains, explanation: '이 조직에 등록된 전체 도메인 수예요. 검사 대기 중이거나 관제를 멈춘 도메인도 포함해요.' },
   { label: '정상', icon: '✓', value: summary.value?.up, tone: 'UP', explanation: '현재 HTTP 관제가 정상으로 판단한 도메인 수예요. 인증서나 DNS의 진단 결과는 도메인 상태 표에서 따로 볼 수 있어요.' },
   { label: '장애', icon: '!', value: summary.value?.down, tone: 'DOWN', explanation: 'HTTP 검사 실패가 연속으로 발생해 현재 장애 상태인 도메인 수예요. 과거에 복구된 장애는 최근 장애 내역에서 볼 수 있어요.' },
-  { label: '평균 HTTP 응답', icon: '◴', value: formatNumber(summary.value?.averageResponseMs, ' ms'), explanation: '최근 24시간에 성공한 HTTP 검사들의 평균 응답시간이에요. 값이 작을수록 더 빨리 응답한 거예요.' },
+  { label: '전체 도메인 · 최근 24시간 평균 HTTP 응답', icon: '◴', value: formatResponseMs(summary.value?.averageResponseMs), explanation: '최근 24시간에 성공한 HTTP 검사들의 평균 응답시간이에요. 값이 작을수록 더 빨리 응답한 거예요.' },
   { label: '최근 24시간 장애', icon: '◷', value: summary.value?.incidents, explanation: '최근 24시간 동안 새로 발생한 HTTP 장애 횟수예요. 이미 복구된 장애도 포함해요.' },
 ])
 </script>
@@ -180,11 +181,12 @@ const cards = computed(() => [
       <p v-if="!domains.length" class="muted">표시할 도메인이 없습니다.</p>
       <div v-else class="dashboard-table" tabindex="0" role="region" aria-label="도메인 상태 표">
         <table>
-          <thead><tr><th>도메인</th><th>HTTP 상태</th><th>24시간 가동률</th><th>평균 응답</th><th>SSL 만료</th><th>마지막 검사</th><th>진단</th></tr></thead>
+          <thead><tr><th>도메인</th><th>HTTP 상태</th><th>최근 24시간 가동률 · 관측된 검사 기준</th><th>최근 24시간 평균 HTTP 응답</th><th>SSL 만료</th><th>마지막 검사</th><th>진단</th></tr></thead>
           <tbody><tr v-for="domain in domains" :key="domain.id">
             <td><RouterLink :to="`/domains/${domain.id}`">{{ domain.label || domain.hostname }}</RouterLink></td>
             <td><span class="status" :data-status="domain.status">{{ label(domain.status) }}</span></td>
-            <td>{{ formatNumber(domain.uptime, '%') }}</td><td>{{ formatNumber(domain.average_ms, ' ms') }}</td>
+            <td>{{ formatUptime(domain.uptime) }}<br /><small>성공 {{ domain.successes }} / 검사 {{ domain.eligibleSamples }}</small></td>
+            <td>{{ formatResponseMs(domain.average_ms) }}</td>
             <td>{{ domain.ssl_days === null ? '확인 불가' : expired(domain.ssl_expires_at) ? '만료됨' : formatNumber(domain.ssl_days, '일') }}</td>
             <td>{{ formatDate(domain.last_checked_at) }}</td>
             <td><span v-if="!diagnoses(domain).length" class="muted">—</span>
@@ -207,20 +209,21 @@ const cards = computed(() => [
         <label v-if="domains.length">도메인<select v-model="selected"><option v-for="domain in domains" :key="domain.id" :value="domain.id">{{ domain.label || domain.hostname }}</option></select></label>
       </div>
       <div class="tabs" aria-label="응답시간 기간">
-        <button v-for="[value, name] in [['1h', '1시간'], ['24h', '24시간'], ['7d', '7일']]" :key="value" :aria-pressed="value === period" @click="period = value!">{{ name }}</button>
+        <button v-for="{ value, label: name } in responsePeriods" :key="value" :aria-pressed="value === period" @click="period = value">{{ name }}</button>
       </div>
       <div v-if="chartError" class="dashboard-error" role="alert"><span>{{ chartError }}</span><button @click="loadHistory">다시 시도</button></div>
       <p v-else-if="historyLoading" class="muted" role="status">검사 이력을 불러오는 중…</p>
-      <template v-else-if="history?.points.length">
-        <p class="muted">선택 기간 평균 {{ formatNumber(history.averageMs, ' ms') }} · 실패 {{ failed }}회</p>
-        <ResponseChart :points="history.points" :start="history.start" :end="history.end" :gap-ms="history.gapMs" />
+      <template v-else-if="history">
+        <p class="muted">최근 {{ responsePeriodLabel(period) }} 평균 HTTP 응답 {{ formatResponseMs(history.averageMs) }} · 실패 {{ failed }}회</p>
+        <ResponseChart v-if="history.points.length" :points="history.points" :start="history.start" :end="history.end" :gap-ms="history.gapMs" />
+        <p v-else class="muted">선택 기간에 수집된 HTTP 검사 결과가 없습니다.</p>
       </template>
-      <p v-else class="muted">선택 기간에 수집된 HTTP 검사 결과가 없습니다.</p>
     </section>
 
     <section class="panel">
       <h2>최근 24시간 가동률 타임라인</h2>
-      <template v-if="history?.timeline.some((segment) => segment.status !== 'NO_DATA')">
+      <p v-if="history">관측된 검사 기준 {{ formatUptime(history.uptime) }} · 성공 {{ history.successes }} / 검사 {{ history.eligibleSamples }}</p>
+      <template v-if="history?.timeline.length">
         <div class="dashboard-timeline" aria-label="시간대별 서비스 상태">
           <button v-for="segment in history.timeline" :key="segment.start" class="timeline-segment" :data-status="segment.status"
             :style="{ flexGrow: Date.parse(segment.end) - Date.parse(segment.start) }"

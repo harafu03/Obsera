@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { api, message } from '../api/client'
 import { useSession } from '../stores/session'
+import { formatResponseMs, formatUptime, responsePeriods, responsePeriodLabel, type HttpHistory, type ResponsePeriod } from '../components/http-metrics'
 import MetricInfo from '../components/MetricInfo.vue'
 import { observeWorkspace } from '../api/realtime'
 
@@ -16,7 +17,8 @@ const session = useSession()
 const rows = ref<Row[]>([])
 const history = ref<Row[]>([])
 const checks = ref<Row[]>([])
-const series = ref<{ checked_at: string; duration_ms: number; outcome: string }[]>([])
+const responseHistory = ref<HttpHistory>()
+const period = ref<ResponsePeriod>('24h')
 const detail = ref<Row>({})
 const summary = ref<Row>({})
 const usage = ref<Row>({})
@@ -57,9 +59,9 @@ async function load() {
       const id = String(route.params.id)
       const base = `/domains/${id}`
       const result = await Promise.all([get(base), get(`${base}/checks`), get(`${base}/metrics`),
-        get(`${base}/response-times`), get(`/incidents?domainId=${encodeURIComponent(id)}`), get(`${base}/monitors`), get(`${base}/dns-changes`)])
+        get(`/dashboard/http-history?domainId=${encodeURIComponent(id)}&period=${period.value}`), get(`/incidents?domainId=${encodeURIComponent(id)}`), get(`${base}/monitors`), get(`${base}/dns-changes`)])
       if (run === sequence) {
-        [detail.value, checks.value, summary.value, series.value, rows.value, monitors.value, dnsChanges.value] = result
+        [detail.value, checks.value, summary.value, responseHistory.value, rows.value, monitors.value, dnsChanges.value] = result
         if (loading.value) label.value = detail.value.label ?? ''
       }
     } else if (pageName === 'incidents') {
@@ -117,7 +119,7 @@ async function addChannel() {
   await act(async () => {
     await api.post('/notification-channels', { name: channelName.value, webhook: webhook.value })
     webhook.value = ''
-  }, '채널을 저장했습니다.')
+  }, '채널을 저장했습니다. 등록한 채널에서 테스트 알림을 보낼 수 있습니다.')
 }
 async function showIncident(id: string) {
   await act(async () => { incident.value = await get(`/incidents/${id}`) })
@@ -147,6 +149,10 @@ watch(() => route.fullPath, () => {
   tab.value = 'Overview'
   void load()
 }, { immediate: true })
+watch(period, () => {
+  responseHistory.value = undefined
+  void load()
+})
 let timer: ReturnType<typeof setInterval>
 let stopRealtime: (() => void) | undefined
 onMounted(() => {
@@ -194,11 +200,11 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
         </section>
         <section class="panel"><h2>등록 도메인</h2>
           <p v-if="!rows.length" class="muted">등록된 도메인이 없습니다.</p>
-          <div v-for="domain in rows" :key="domain.id" class="list-row">
-            <RouterLink :to="`/domains/${domain.id}`">{{ domain.label || domain.hostname }}</RouterLink>
+          <div v-for="domain in rows" :key="domain.id" class="list-row domain-row">
+            <RouterLink :to="`/domains/${domain.id}`" :title="domain.label || domain.hostname">{{ domain.label || domain.hostname }}</RouterLink>
             <span class="status" :data-status="domain.status">{{ domain.status }}</span>
-            <span>가동률 {{ formatNumber(domain.uptime, '%', 2) }}</span>
-            <span>응답 {{ formatNumber(domain.average_ms, ' ms') }}</span>
+            <span>최근 {{ domain.windowDays }}일 가동률 · 관측된 검사 기준 {{ formatUptime(domain.uptime) }}<br /><small>성공 {{ domain.successes }} / 검사 {{ domain.eligibleSamples }}</small></span>
+            <span>최근 {{ domain.windowDays }}일 평균 HTTP 응답 {{ formatResponseMs(domain.average_ms) }}</span>
             <span>SSL {{ formatNumber(domain.ssl_days, '일') }}</span>
             <span class="muted">{{ formatDate(domain.last_checked_at) }}</span>
           </div>
@@ -211,17 +217,26 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
         </nav>
         <template v-if="tab === 'Overview'">
           <div class="cards">
-            <div class="panel stat stat-with-info"><span>HTTP 가동률</span>
+            <div class="panel stat stat-with-info"><span>최근 {{ summary.windowDays }}일 HTTP 가동률 · 관측된 검사 기준</span>
               <MetricInfo label="HTTP 가동률" explanation="보관 기간에 성공 또는 실패로 판정한 HTTP 검사 중 성공한 비율이에요. 결과를 확인할 수 없었거나 관제를 쉬는 동안은 계산에서 제외해요." />
-              <strong>{{ formatNumber(summary.uptime, '%', 2) }}</strong>
+              <strong>{{ formatUptime(summary.uptime) }}</strong><small>성공 {{ summary.successes }} / 검사 {{ summary.eligibleSamples }}</small>
             </div>
-            <div class="panel stat stat-with-info"><span>평균 응답</span>
+            <div class="panel stat stat-with-info"><span>최근 {{ summary.windowDays }}일 평균 HTTP 응답</span>
               <MetricInfo label="평균 응답" explanation="보관 기간에 성공한 HTTP 검사가 응답을 받기까지 걸린 평균 시간이에요. ms는 1초의 1,000분의 1이고, 값이 작을수록 빨라요." />
-              <strong>{{ formatNumber(summary.averageMs, ' ms') }}</strong>
+              <strong>{{ formatResponseMs(summary.averageMs) }}</strong>
             </div>
-            <div class="panel stat" v-for="check in checks" :key="check.type"><span>{{ check.type }}</span><strong class="status" :data-status="check.status">{{ check.status }}</strong></div>
+            <div class="panel stat" v-for="check in checks" :key="check.type"><span>{{ check.type === 'DOMAIN_EXPIRY' ? 'RDAP 진단' : check.type }}</span><strong class="status" :data-status="check.status">{{ check.status === 'UNKNOWN' ? '확인 불가' : check.status }}</strong></div>
           </div>
-          <section class="panel"><h2>HTTP 응답시간</h2><ResponseChart v-if="series.length" :points="series" /><p v-else class="muted">첫 검사 결과를 기다리는 중입니다.</p></section>
+          <section class="panel"><h2>HTTP 응답시간</h2>
+            <div class="tabs" aria-label="응답시간 기간">
+              <button v-for="{ value, label: name } in responsePeriods" :key="value" :aria-pressed="value === period" @click="period = value">{{ name }}</button>
+            </div>
+            <template v-if="responseHistory">
+              <p class="muted">최근 {{ responsePeriodLabel(period) }} 평균 HTTP 응답 {{ formatResponseMs(responseHistory.averageMs) }}</p>
+              <ResponseChart v-if="responseHistory.points.length" :points="responseHistory.points" :start="responseHistory.start" :end="responseHistory.end" :gap-ms="responseHistory.gapMs" />
+              <p v-else class="muted">선택 기간에 수집된 HTTP 검사 결과가 없습니다.</p>
+            </template>
+          </section>
           <section class="panel"><h2>도메인 만료</h2>
             <p v-for="check in checks.filter(({ type }) => type === 'DOMAIN_EXPIRY')" :key="check.type">{{ check.details?.registrar ?? '등록기관 미확인' }} · {{ formatDate(check.details?.expiresAt) }} · {{ check.status }}</p>
           </section>
@@ -268,6 +283,11 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
 
       <template v-if="!loading && page === 'notifications'">
         <section class="panel"><h2>Discord 채널</h2>
+          <ol v-if="!rows.length" class="muted">
+            <li>Discord에서 알림을 받을 채널의 채널 설정 → 연동 → 웹후크로 이동해 웹후크를 만들고 URL을 복사하세요.</li>
+            <li>아래에 Webhook URL을 붙여넣고 채널을 등록하세요.</li>
+            <li>등록한 채널에서 테스트 알림 보내기를 누르고 발송 이력을 확인하세요.</li>
+          </ol>
           <form class="stack" @submit.prevent="addChannel">
             <label>채널 이름<input v-model="channelName" required maxlength="120" /></label>
             <label>Webhook URL<input v-model="webhook" type="password" required maxlength="400" autocomplete="off" /></label>
@@ -276,7 +296,7 @@ onUnmounted(() => { clearInterval(timer); stopRealtime?.(); sequence++ })
           <div v-for="channel in rows" :key="channel.id" class="list-row">
             <strong>{{ channel.name }}</strong>
             <button :disabled="busy" @click="act(() => api.patch(`/notification-channels/${channel.id}`, { enabled: !channel.enabled }))">{{ channel.enabled ? '비활성화' : '활성화' }}</button>
-            <button :disabled="busy || !channel.enabled" @click="act(() => api.post(`/notification-channels/${channel.id}/test`), '테스트를 예약했습니다. 발송 이력에서 결과를 확인하세요.')">연결 테스트</button>
+            <button :disabled="busy || !channel.enabled" @click="act(() => api.post(`/notification-channels/${channel.id}/test`), '테스트를 예약했습니다. 발송 이력에서 결과를 확인하세요.')">테스트 알림 보내기</button>
             <button :disabled="busy" @click="removeChannel(channel.id)">삭제</button>
           </div>
         </section>

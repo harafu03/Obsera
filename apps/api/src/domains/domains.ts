@@ -151,9 +151,13 @@ export class DomainsController {
     return this.db
       .query(
         `SELECT d.*, ${serviceStatus} AS status, m.last_checked_at,
-        (SELECT 100*AVG(c.outcome='SUCCESS') FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome!='UNKNOWN'
+        (SELECT 100*AVG(c.outcome='SUCCESS') FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome IN ('SUCCESS','FAILURE')
           AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS uptime,
-        (SELECT AVG(c.duration_ms) FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome='SUCCESS'
+        (SELECT COUNT(*) FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome='SUCCESS'
+          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS successes,
+        (SELECT COUNT(*) FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome IN ('SUCCESS','FAILURE')
+          AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS eligibleSamples,
+        (SELECT AVG(CAST(c.duration_ms AS DECIMAL(20,8))) FROM check_runs c WHERE c.monitor_id=m.id AND c.outcome='SUCCESS'
           AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)) AS average_ms,
         JSON_UNQUOTE(JSON_EXTRACT(cert.details,'$.expiresAt')) AS ssl_expires_at,
         COALESCE(tls_monitor.status,'UNKNOWN') AS ssl_status,
@@ -168,6 +172,8 @@ export class DomainsController {
         [
           days,
           days,
+          days,
+          days,
           organization.id,
           after === undefined ? '0' : validId(after),
         ],
@@ -175,6 +181,7 @@ export class DomainsController {
       .then((rows) =>
         rows.map((row) => ({
           ...row,
+          windowDays: days,
           ssl_days: certificateDays(row.ssl_expires_at),
         })),
       );

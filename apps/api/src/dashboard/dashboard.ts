@@ -37,7 +37,7 @@ export class DashboardController {
         [org.id],
       ),
       this.db.query(
-        `SELECT AVG(c.duration_ms) AS averageResponseMs
+        `SELECT AVG(CAST(c.duration_ms AS DECIMAL(20,8))) AS averageResponseMs
         FROM domains d JOIN monitors m ON m.domain_id=d.id AND m.type='HTTP'
         JOIN check_runs c ON c.monitor_id=m.id
         WHERE d.organization_id=? AND c.outcome='SUCCESS'
@@ -117,7 +117,7 @@ export class DashboardController {
       ? await Promise.all([
           this.db.query(
             `SELECT checked_at,duration_ms,outcome FROM check_runs WHERE monitor_id=? AND checked_at>=?
-        AND checked_at<=? ORDER BY checked_at,id LIMIT 12000`,
+        AND checked_at<=? ORDER BY checked_at,id`,
             [monitor.id, evidenceStart, end],
           ),
           this.db.query(
@@ -142,6 +142,14 @@ export class DashboardController {
         duration_ms: sample.outcome === 'SUCCESS' ? sample.duration_ms : null,
       }));
     const successful = points.filter((point) => point.duration_ms !== null);
+    let successes = 0;
+    let eligibleSamples = 0;
+    for (const sample of samples) {
+      if (sample.checked_at < timelineStart) continue;
+      if (sample.outcome === 'SUCCESS') successes++;
+      if (sample.outcome === 'SUCCESS' || sample.outcome === 'FAILURE')
+        eligibleSamples++;
+    }
     const initialStatus =
       events[0]?.details.from ??
       (monitor?.enabled === 0 ? 'PAUSED' : monitor?.status);
@@ -150,6 +158,9 @@ export class DashboardController {
       end,
       timelineStart,
       gapMs,
+      uptime: eligibleSamples ? (100 * successes) / eligibleSamples : null,
+      successes,
+      eligibleSamples,
       points,
       averageMs: successful.length
         ? successful.reduce((sum, point) => sum + point.duration_ms, 0) /
@@ -186,16 +197,18 @@ export class DashboardController {
       `SELECT COUNT(*) AS samples,
       COUNT(CASE WHEN c.outcome='SUCCESS' THEN 1 END) AS successes,
       COUNT(CASE WHEN c.outcome='UNKNOWN' THEN 1 END) AS unknowns,
-      AVG(CASE WHEN c.outcome='SUCCESS' THEN c.duration_ms END) AS averageMs,
+      COUNT(CASE WHEN c.outcome IN ('SUCCESS','FAILURE') THEN 1 END) AS eligibleSamples,
+      AVG(CASE WHEN c.outcome='SUCCESS' THEN CAST(c.duration_ms AS DECIMAL(20,8)) END) AS averageMs,
       MIN(CASE WHEN c.outcome='SUCCESS' THEN c.duration_ms END) AS minimumMs,
       MAX(CASE WHEN c.outcome='SUCCESS' THEN c.duration_ms END) AS maximumMs
       FROM check_runs c JOIN monitors m ON m.id=c.monitor_id WHERE m.domain_id=? AND m.type='HTTP'
-      AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? DAY)`,
+      AND c.checked_at>=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? DAY)`,
       [id, plans[org.plan].retentionDays],
     );
-    const eligible = Number(summary.samples) - Number(summary.unknowns);
+    const eligible = Number(summary.eligibleSamples);
     return {
       ...summary,
+      windowDays: plans[org.plan].retentionDays,
       uptime: eligible ? (100 * Number(summary.successes)) / eligible : null,
     };
   }
