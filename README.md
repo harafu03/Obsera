@@ -38,6 +38,26 @@ Discord Webhook 채널을 등록하고 장애·복구 알림을 관리하는 화
 
 로그인 계정, 현재 요금제, 도메인 사용량을 확인하고 비밀번호를 변경할 수 있습니다.
 
+## 아키텍처
+
+```mermaid
+flowchart LR
+    User[사용자 브라우저] -->|Vue 3 SPA| Web[웹 앱]
+    Web -->|REST API / Socket.IO| API[NestJS API]
+    API --> DB[(MySQL)]
+    API -->|HTTP · TLS · DNS · 만료일 검사| Target[등록 도메인]
+    API -->|장애·복구·만료 알림| Discord[Discord Webhook]
+```
+
+- 검사 엔진이 등록 도메인의 HTTP 가용성·응답시간, TLS 인증서, DNS 레코드, 등록 만료일을 주기적으로 확인합니다.
+- 상태 변경은 Socket.IO로 대시보드에 실시간 반영됩니다.
+
+## 설계 결정
+
+- **장애 판정에 히스테리시스 적용**: HTTP 실패 3회 연속이면 장애로 기록하고 성공 2회 연속이면 복구로 기록합니다. 일시적인 네트워크 흔들림이 곧바로 장애 알림으로 이어지는 것을 막기 위해서입니다.
+- **Webhook URL 암호화 저장**: Discord Webhook URL은 `WEBHOOK_KEY`로 암호화해 저장합니다. 같은 DB를 쓰는 인스턴스는 같은 키를 써야 합니다.
+- **요금제 한도를 서버에서 강제**: FREE 요금제는 조직당 도메인 3개, Discord 채널 1개, HTTP 검사 주기 5분으로 제한합니다.
+
 ## Codespaces 및 로컬 개발
 
 Node.js 22와 Docker Compose가 필요합니다.
